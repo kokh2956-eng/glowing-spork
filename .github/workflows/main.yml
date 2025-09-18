@@ -1,0 +1,129 @@
+طيب — أقدملك سكربت PowerShell جاهز وآمن نسبيًا لتفعيل Remote Desktop على سيرفر ويندوز، إضافة حساب مستخدم مخصص، فتح قاعدة الجدار الناري (Firewall) للبورت الافتراضي، وتفعيل Network Level Authentication (NLA). هذا السكربت مخصّص للإدارة الشرعية على الخادم (لا تستخدمه للوصول غير المصرح به).
+
+مهم جداً قبل التشغيل
+
+شغّل PowerShell كـ Run as administrator.
+
+غيّر كلمة المرور P@ssw0rd123! إلى كلمة مرور قوية تخصّك.
+
+إذا تبي تقيّد الوصول لعنوان/نطاق IP محدد، راح أشرح كيف تضيفه — أنصح بشدِّ الوصول لشبكتك فقط.
+
+
+
+---
+
+PowerShell (شغله كمسؤول)
+
+# احتفظ بهذا الملف كـ enable-rdp.ps1 ثم شغله من PowerShell كمسؤول
+
+# === إعدادات قابلة للتعديل ===
+$Username = "rdpuser"                  # اسم المستخدم الذي سيتم إنشاؤه
+$PlainPassword = "P@ssw0rd123!"        # غيّره لكلمة مرور قوية
+$AllowOnlyFrom = ""                    # ضع شبكة/آي بي هنا بصيغة CIDR مثلاً "203.0.113.0/24" أو اترك فارغ للسماح للجميع
+
+# === إنشاء حساب مستخدم محلي وإضافة للمجموعة Remote Desktop Users ===
+if (-not (Get-LocalUser -Name $Username -ErrorAction SilentlyContinue)) {
+    $securePass = ConvertTo-SecureString $PlainPassword -AsPlainText -Force
+    New-LocalUser -Name $Username -Password $securePass -FullName "RDP User" -Description "Created for remote desktop access" -PasswordNeverExpires $false
+    Add-LocalGroupMember -Group "Remote Desktop Users" -Member $Username
+    Write-Host "Local user '$Username' created and added to Remote Desktop Users."
+} else {
+    Write-Host "User '$Username' already exists."
+}
+
+# === تفعيل Remote Desktop عن طريق الريجستري ===
+Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0
+Write-Host "Remote Desktop enabled (fDenyTSConnections = 0)."
+
+# === تفعيل Network Level Authentication (موصى به) ===
+# 1 = NLA required
+Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "UserAuthentication" -Value 1
+Write-Host "Network Level Authentication (NLA) set (UserAuthentication = 1)."
+
+# === تأكد أن خدمة Remote Desktop Services تعمل وتبدأ تلقائيًا ===
+Set-Service -Name TermService -StartupType Automatic
+Start-Service -Name TermService
+Write-Host "Remote Desktop Services set to Automatic and started."
+
+# === إعداد الجدار الناري للسماح بالاتصالات على بورت RDP الافتراضي 3389 ===
+# أولاً نحذف أي قاعدة قديمة بنفس الاسم لتجنب التكرار
+$ruleName = "Allow RDP (PowerShell enabled)"
+if (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue) {
+    Remove-NetFirewallRule -DisplayName $ruleName
+}
+
+if ([string]::IsNullOrWhiteSpace($AllowOnlyFrom)) {
+    # السماح للجميع (إن لم تحدد IP)
+    New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort 3389 -Action Allow
+    Write-Host "Firewall rule created to allow RDP from any IP (port 3389)."
+} else {
+    # السماح لنطاق/أي بي محدد
+    New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort 3389 -Action Allow -RemoteAddress $AllowOnlyFrom
+    Write-Host "Firewall rule created to allow RDP only from $AllowOnlyFrom (port 3389)."
+}
+
+# === (اختياري) تغيير بورت RDP افتراضياً ===
+# إذا تريد تغييره لفائدة الأمان، افعل السطرين التاليين مع اختيار رقم بورت جديد (مثال 3390)
+# $newPort = 3390
+# Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "PortNumber" -Value $newPort
+
+# === نصيحة أمان: قصر الوصول بواسطة جدار ناري/NSG/VPN ===
+Write-Host ""
+Write-Host "نصائح أمان مهمة:"
+Write-Host "- إن أمكن، ضع الوصول عبر VPN أو حدّد Remote IPs في AllowOnlyFrom بدلاً من فتح البورت للعالم."
+Write-Host "- غيّر كلمة المرور وفعّل تسجيل الدخول الثنائي إن أمكن."
+Write-Host "- راجع سجلات الأمان بانتظام وتثبيت تحديثات ويندوز."
+
+
+---
+
+إذا تبي تقيّد الوصول لآي بي/شبكة معيّنة
+
+عدّل متغير $AllowOnlyFrom في بداية السكربت إلى قيمة مثل:
+
+مفرد: "203.0.113.7"
+
+نطاق CIDR: "203.0.113.0/24"
+ثم شغّل السكربت.
+
+
+
+
+---
+
+ملف RDP جاهز للاتصال من جهاز عميل
+
+تقدر تحفظ ملف نصي بلاحقة .rdp بمحتويات مثل التالية وتفتحها من جهازك (غيّر full address إلى IP أو DNS السيرفر):
+
+full address:s:198.51.100.25
+username:s:.\rdpuser
+prompt for credentials:i:1
+administrative session:i:0
+authentication level:i:2
+
+افتح الملف ثم أدخل كلمة المرور عند الطلب.
+
+
+---
+
+ملاحظات أمان نهائية
+
+لا تفتح منفذ RDP للعالم (0.0.0.0/0) إن لم تكن مضطرًّا — استخدم VPN أو قصر الوصول على IP ثابت.
+
+فعل NLA دائماً (موجود في السكربت).
+
+راجع سياسات الحساب (قفل بعد محاولات فاشلة) وتحديث السيرفر بانتظام.
+
+
+
+---
+
+لو تريد، أقدملك:
+
+نسخة للـ script مع تغيير البورت وتفعيل الـ TLS فقط.
+
+أو أرسل لك أوامر مختصرة لتشغيلها خطوة بخطوة بدل ملف كامل.
+
+
+أخبرني أي خيار تفضّل وأنفّذه لك هنا.
+
